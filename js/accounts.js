@@ -456,6 +456,16 @@ function renderChessBadges() {
             unlockedBg: 'linear-gradient(135deg, rgba(146,64,14,0.28), rgba(217,119,6,0.16))',
             unlockedBorder: 'rgba(217,119,6,0.7)',
             accent: '#fdba74'
+        },
+        {
+            id: 'diavolo',
+            title: 'Time Eraser',
+            subtitle: 'Defeated Diavolo (2,040 ELO)',
+            img: '/img/bots/diavolo.jpg',
+            imgContain: false,
+            unlockedBg: 'linear-gradient(135deg, rgba(190,18,60,0.28), rgba(136,19,55,0.18))',
+            unlockedBorder: 'rgba(244,63,94,0.75)',
+            accent: '#fda4af'
         }
     ];
 

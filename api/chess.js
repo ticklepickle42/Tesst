@@ -13,7 +13,9 @@ export const chessOnlineState = {
     rooms: new Map(),        // roomId -> { roomId, mode, baseMinutes, incrementSeconds, whitePlayer, blackPlayer, status, moves, winner, reason, updatedAt }
     recentlyEndedRooms: new Map(), // roomId -> endedAt timestamp to prevent DB resurrection
     events: new Map(),       // clientId -> Array<EventPayload>
-    lastDbSync: 0
+    lastDbSync: 0,
+    initializedFromDb: false,
+    dbSaveTimer: null
 };
 
 const CLIENT_TTL_MS = 30000;
@@ -187,10 +189,11 @@ export function pruneStaleOnlineState() {
 }
 
 async function loadStateFromDbIfNeeded() {
-    const now = Date.now();
-    if (now - chessOnlineState.lastDbSync < 1500 && chessOnlineState.clients.size > 0) {
+    if (chessOnlineState.initializedFromDb) {
         return;
     }
+    chessOnlineState.initializedFromDb = true;
+    const now = Date.now();
     try {
         const snap = await db.ref('/chess/online_runtime').once('value');
         const val = snap.val();
@@ -271,6 +274,14 @@ async function saveStateToDb() {
     }
 }
 
+function scheduleSaveStateToDb() {
+    if (chessOnlineState.dbSaveTimer) return;
+    chessOnlineState.dbSaveTimer = setTimeout(() => {
+        chessOnlineState.dbSaveTimer = null;
+        saveStateToDb().catch(() => {});
+    }, 1000);
+}
+
 export function getPublicLobbySnapshot(clientId) {
     pruneStaleOnlineState();
     const users = Array.from(chessOnlineState.clients.values());
@@ -288,7 +299,7 @@ export function getPublicLobbySnapshot(clientId) {
                 isBotMatch: Boolean(r.isBotMatch),
                 botId: r.botInfo?.id || null,
                 timeControlLabel: r.isBotMatch
-                    ? `${r.baseMinutes || 10} | ${r.incrementSeconds || 0} • Bot`
+                    ? 'Untimed • Bot'
                     : `${r.baseMinutes} | ${r.incrementSeconds}`,
                 whitePlayer: r.whitePlayer?.username || 'Member',
                 whiteElo: r.whitePlayer?.elo || 0,
@@ -627,6 +638,8 @@ export function processOnlineAction(action, body) {
                     if (body.board) {
                         room.lastBoard = body.board;
                     }
+                    if (typeof body.whiteTime === 'number') room.whiteTime = body.whiteTime;
+                    if (typeof body.blackTime === 'number') room.blackTime = body.blackTime;
                     room.updatedAt = now;
                     const targetId = isWhite ? room.blackPlayer?.clientId : room.whitePlayer?.clientId;
                     const nextTurn = room.moves.length % 2 === 0 ? 'w' : 'b';
@@ -636,7 +649,9 @@ export function processOnlineAction(action, body) {
                             roomId: room.roomId,
                             move: moveEntry,
                             board: body.board || null,
-                            turn: nextTurn
+                            turn: nextTurn,
+                            whiteTime: room.whiteTime,
+                            blackTime: room.blackTime
                         });
                     }
                     for (const specId of ensureSpectatorList(room)) {
@@ -645,7 +660,9 @@ export function processOnlineAction(action, body) {
                             roomId: room.roomId,
                             move: moveEntry,
                             board: body.board || null,
-                            turn: nextTurn
+                            turn: nextTurn,
+                            whiteTime: room.whiteTime,
+                            blackTime: room.blackTime
                         });
                     }
                 } else {
@@ -801,6 +818,7 @@ export function processOnlineAction(action, body) {
             lastGolden: null,
             lastPirate: null,
             lastNutella: null,
+            lastTimeSkip: null,
             spectators: [],
             updatedAt: now
         };
@@ -820,6 +838,8 @@ export function processOnlineAction(action, body) {
                 room.moves.push(body.move);
             }
             if (body.board) room.lastBoard = body.board;
+            if (typeof body.whiteTime === 'number') room.whiteTime = body.whiteTime;
+            if (typeof body.blackTime === 'number') room.blackTime = body.blackTime;
             room.updatedAt = now;
             const nextTurn = body.turn || (room.moves.length % 2 === 0 ? 'w' : 'b');
             room.turn = nextTurn;
@@ -829,7 +849,9 @@ export function processOnlineAction(action, body) {
                     roomId: room.roomId,
                     move: body.move,
                     board: body.board || null,
-                    turn: nextTurn
+                    turn: nextTurn,
+                    whiteTime: room.whiteTime,
+                    blackTime: room.blackTime
                 });
             }
         }
@@ -919,6 +941,28 @@ export function processOnlineAction(action, body) {
                 });
             }
         }
+    } else if (action === 'bot_match:timeskip') {
+        const roomId = cleanRoomCode(body.roomId || client.roomId);
+        const room = chessOnlineState.rooms.get(roomId);
+        if (room && room.isBotMatch && room.status === 'playing') {
+            room.lastTimeSkip = body.timeSkipState || null;
+            if (body.board) room.lastBoard = body.board;
+            if (body.turn) room.turn = body.turn;
+            if (body.lastMove) room.lastMove = body.lastMove;
+            room.updatedAt = now;
+            for (const specId of ensureSpectatorList(room)) {
+                pushClientEvent(specId, {
+                    type: 'spectate:timeskip',
+                    roomId: room.roomId,
+                    timeSkipState: body.timeSkipState || null,
+                    board: body.board || null,
+                    turn: body.turn || null,
+                    lastMove: body.lastMove || null,
+                    capturedWhite: body.capturedWhite || null,
+                    capturedBlack: body.capturedBlack || null
+                });
+            }
+        }
     } else if (action === 'bot_match:end') {
         const roomId = cleanRoomCode(body.roomId || client.roomId);
         const room = chessOnlineState.rooms.get(roomId);
@@ -981,6 +1025,9 @@ export function processOnlineAction(action, body) {
                 goldenState: room.lastGolden || null,
                 pirateState: room.lastPirate || null,
                 nutellaState: room.lastNutella || null,
+                timeSkipState: room.lastTimeSkip || null,
+                whiteTime: typeof room.whiteTime === 'number' ? room.whiteTime : (Number(room.baseMinutes) || 10) * 60,
+                blackTime: typeof room.blackTime === 'number' ? room.blackTime : (Number(room.baseMinutes) || 10) * 60,
                 spectatorCount: specCount
             });
             triggerPresenceBroadcast();
@@ -1022,7 +1069,7 @@ export default async function handler(req, res) {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const action = body.type || body.action || 'heartbeat';
         const result = processOnlineAction(action, body);
-        await saveStateToDb();
+        scheduleSaveStateToDb();
         return res.status(200).json(result);
     }
 

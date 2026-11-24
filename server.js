@@ -94,11 +94,13 @@ app.use('/api/support-conversations', (req, res) => supportConversationsHandler(
 app.use('/api/legal', (req, res) => legalHandler(req, res));
 app.use('/api/media', (req, res) => mediaHandler(req, res));
 app.use('/api/voice', (req, res) => voiceHandler(req, res));
-app.post('/api/chess/beacon', (req, res) => {
+app.post('/api/chess/beacon', express.text({ type: '*/*', limit: '1mb' }), (req, res) => {
     try {
         let body = req.body;
         if (typeof body === 'string') {
             try { body = JSON.parse(body); } catch { body = {}; }
+        } else if (Buffer.isBuffer(body)) {
+            try { body = JSON.parse(body.toString('utf8')); } catch { body = {}; }
         }
         return chessHandler({ method: 'POST', body: body || {}, query: req.query }, res);
     } catch {
@@ -220,7 +222,7 @@ function buildPresenceSnapshot() {
                 isBotMatch: Boolean(r.isBotMatch),
                 botId: r.botInfo?.id || null,
                 timeControlLabel: r.isBotMatch
-                    ? `${r.baseMinutes || 10} | ${r.incrementSeconds || 0} • Bot`
+                    ? 'Untimed • Bot'
                     : `${r.baseMinutes} | ${r.incrementSeconds}`,
                 whitePlayer: r.whitePlayer?.username || 'Member',
                 whiteElo: r.whitePlayer?.elo || 0,
@@ -306,10 +308,7 @@ app.get('/api/chess/stream', (req, res) => {
 
 app.get('/api/members', (req, res) => {
     const localList = getSortedMembersList();
-    if (localList.length > 0) {
-        return res.json({ members: localList, onlineCount: getAllActiveUsers().length });
-    }
-    return membersHandler(req, res);
+    return res.json({ members: localList, onlineCount: getAllActiveUsers().length });
 });
 
 app.post('/api/members/sync', (req, res) => {
@@ -367,15 +366,34 @@ function sendToClient(clientId, data) {
     pushClientEvent(clientId, data);
 }
 
+const wsPingInterval = setInterval(() => {
+    wss.clients.forEach((ws) => {
+        if (ws.isAlive === false) return ws.terminate();
+        ws.isAlive = false;
+        try { ws.ping(); } catch {}
+    });
+}, 12000);
+wss.on('close', () => clearInterval(wsPingInterval));
+
 wss.on('connection', (ws) => {
     let currentClientId = '';
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
 
     ws.on('message', (raw) => {
+        ws.isAlive = true;
         try {
             const msg = JSON.parse(raw.toString());
             if (msg.type === 'user:register') {
                 currentClientId = msg.clientId;
                 const memberId = msg.memberId || msg.clientId;
+                let activeRoomId = null;
+                for (const [rid, r] of rooms.entries()) {
+                    if (r.status === 'playing' && (r.whitePlayer?.clientId === currentClientId || r.blackPlayer?.clientId === currentClientId || r.humanClientId === currentClientId)) {
+                        activeRoomId = rid;
+                        break;
+                    }
+                }
                 const userObj = {
                     clientId: msg.clientId,
                     memberId,
@@ -383,7 +401,8 @@ wss.on('connection', (ws) => {
                     elo: typeof msg.elo === 'number' ? Math.max(0, msg.elo) : 0,
                     avatar: msg.avatar || '/img/pfp.png',
                     badges: (msg.badges && typeof msg.badges === 'object') ? msg.badges : {},
-                    status: 'online'
+                    status: activeRoomId ? 'in_game' : 'online',
+                    roomId: activeRoomId
                 };
                 clients.set(currentClientId, { ws, user: userObj });
                 chessOnlineState.clients.set(currentClientId, {
@@ -392,7 +411,7 @@ wss.on('connection', (ws) => {
                     draws: typeof msg.draws === 'number' ? msg.draws : 0,
                     losses: typeof msg.losses === 'number' ? msg.losses : 0,
                     streak: typeof msg.streak === 'number' ? msg.streak : 0,
-                    roomId: null,
+                    roomId: activeRoomId,
                     lastSeen: Date.now()
                 });
                 upsertMemberFromUser(userObj, {
@@ -401,7 +420,23 @@ wss.on('connection', (ws) => {
                     losses: msg.losses,
                     streak: msg.streak
                 });
+                const queued = drainClientEvents(currentClientId);
+                for (const ev of queued) {
+                    try { ws.send(JSON.stringify(ev)); } catch {}
+                }
                 broadcastPresence();
+            } else if (msg.type === 'user:heartbeat') {
+                if (!currentClientId) return;
+                const cRec = chessOnlineState.clients.get(currentClientId);
+                if (cRec) cRec.lastSeen = Date.now();
+                const entry = clients.get(currentClientId);
+                if (entry) {
+                    const rec = membersRegistry.get(entry.user.memberId || currentClientId);
+                    if (rec) {
+                        rec.lastSeen = Date.now();
+                        rec.online = true;
+                    }
+                }
             } else if (msg.type === 'user:update') {
                 const entry = clients.get(currentClientId);
                 if (entry) {
@@ -699,15 +734,20 @@ wss.on('connection', (ws) => {
                 if (msg.board) {
                     room.lastBoard = msg.board;
                 }
+                if (typeof msg.whiteTime === 'number') room.whiteTime = msg.whiteTime;
+                if (typeof msg.blackTime === 'number') room.blackTime = msg.blackTime;
                 room.updatedAt = Date.now();
                 const targetId = isWhite ? room.blackPlayer?.clientId : room.whitePlayer.clientId;
+                const nextTurn = room.moves.length % 2 === 0 ? 'w' : 'b';
                 if (targetId) {
                     sendToClient(targetId, {
                         type: 'game:opponent_move',
                         roomId: room.roomId,
                         move: moveEntry,
                         board: msg.board || null,
-                        turn: room.moves.length % 2 === 0 ? 'w' : 'b'
+                        turn: nextTurn,
+                        whiteTime: room.whiteTime,
+                        blackTime: room.blackTime
                     });
                 }
                 ensureSpectatorSet(room).forEach((specId) => {
@@ -716,7 +756,9 @@ wss.on('connection', (ws) => {
                         roomId: room.roomId,
                         move: moveEntry,
                         board: msg.board || null,
-                        turn: room.moves.length % 2 === 0 ? 'w' : 'b'
+                        turn: nextTurn,
+                        whiteTime: room.whiteTime,
+                        blackTime: room.blackTime
                     });
                 });
             } else if (msg.type === 'game:end') {
@@ -878,6 +920,7 @@ wss.on('connection', (ws) => {
                     lastGolden: null,
                     lastPirate: null,
                     lastNutella: null,
+                    lastTimeSkip: null,
                     updatedAt: Date.now(),
                     spectators: new Set()
                 };
@@ -899,6 +942,8 @@ wss.on('connection', (ws) => {
                     room.moves.push(msg.move);
                 }
                 if (msg.board) room.lastBoard = msg.board;
+                if (typeof msg.whiteTime === 'number') room.whiteTime = msg.whiteTime;
+                if (typeof msg.blackTime === 'number') room.blackTime = msg.blackTime;
                 room.updatedAt = Date.now();
                 const nextTurn = msg.turn || (room.moves.length % 2 === 0 ? 'w' : 'b');
                 room.turn = nextTurn;
@@ -908,7 +953,9 @@ wss.on('connection', (ws) => {
                         roomId: room.roomId,
                         move: msg.move,
                         board: msg.board || null,
-                        turn: nextTurn
+                        turn: nextTurn,
+                        whiteTime: room.whiteTime,
+                        blackTime: room.blackTime
                     });
                 });
             } else if (msg.type === 'bot_match:missile') {
@@ -988,13 +1035,37 @@ wss.on('connection', (ws) => {
                 if (msg.board) room.lastBoard = msg.board;
                 if (msg.turn) room.turn = msg.turn;
                 room.updatedAt = Date.now();
+                    ensureSpectatorSet(room).forEach((specId) => {
+                        sendToClient(specId, {
+                            type: 'spectate:nutella',
+                            roomId: room.roomId,
+                            nutellaState: msg.nutellaState || null,
+                            board: msg.board || null,
+                            turn: msg.turn || null
+                        });
+                    });
+            } else if (msg.type === 'bot_match:timeskip') {
+                const entry = clients.get(currentClientId);
+                const roomId = cleanRoomCode(msg.roomId || entry?.user?.roomId);
+                const room = rooms.get(roomId);
+                if (!room || !room.isBotMatch || room.status !== 'playing') return;
+                room.lastTimeSkip = msg.timeSkipState || null;
+                if (msg.board) room.lastBoard = msg.board;
+                if (msg.turn) room.turn = msg.turn;
+                if (msg.lastMove) {
+                    room.lastMove = msg.lastMove;
+                }
+                room.updatedAt = Date.now();
                 ensureSpectatorSet(room).forEach((specId) => {
                     sendToClient(specId, {
-                        type: 'spectate:nutella',
+                        type: 'spectate:timeskip',
                         roomId: room.roomId,
-                        nutellaState: msg.nutellaState || null,
+                        timeSkipState: msg.timeSkipState || null,
                         board: msg.board || null,
-                        turn: msg.turn || null
+                        turn: msg.turn || null,
+                        lastMove: msg.lastMove || null,
+                        capturedWhite: msg.capturedWhite || null,
+                        capturedBlack: msg.capturedBlack || null
                     });
                 });
             } else if (msg.type === 'bot_match:end') {
@@ -1068,6 +1139,9 @@ wss.on('connection', (ws) => {
                     goldenState: room.lastGolden || null,
                     pirateState: room.lastPirate || null,
                     nutellaState: room.lastNutella || null,
+                    timeSkipState: room.lastTimeSkip || null,
+                    whiteTime: typeof room.whiteTime === 'number' ? room.whiteTime : (Number(room.baseMinutes) || 10) * 60,
+                    blackTime: typeof room.blackTime === 'number' ? room.blackTime : (Number(room.baseMinutes) || 10) * 60,
                     spectatorCount: specCount
                 });
                 const notifyIds = room.isBotMatch
@@ -1100,7 +1174,11 @@ wss.on('connection', (ws) => {
 
     ws.on('close', () => {
         if (currentClientId) {
-            const leaving = clients.get(currentClientId);
+            const currentEntry = clients.get(currentClientId);
+            if (currentEntry && currentEntry.ws !== ws) {
+                return;
+            }
+            const leaving = currentEntry;
             if (leaving) {
                 const rec = membersRegistry.get(leaving.user.memberId || leaving.user.clientId);
                 if (rec) {
@@ -1213,6 +1291,7 @@ app.get('/verity.html', (req, res) => res.sendFile(path.join(__dirname, 'verity.
 
 // Serve only intentionally public asset directories.
 app.use('/admin', express.static(path.join(__dirname, 'admin'), { dotfiles: 'deny', index: false }));
+app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'), { dotfiles: 'deny', index: false }));
 app.use('/css', express.static(path.join(__dirname, 'css'), { dotfiles: 'deny', index: false }));
 app.use('/img', express.static(path.join(__dirname, 'img'), { dotfiles: 'deny', index: false }));
 app.use('/js', express.static(path.join(__dirname, 'js'), { dotfiles: 'deny', index: false }));
