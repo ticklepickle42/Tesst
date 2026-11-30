@@ -21,7 +21,10 @@ function defaultLocalDb() {
         banned_devices: {},
         chat: { users: {}, conversations: { dms: {}, gcs: {} } },
         config: { versions: {} },
+        last_harvest: {},
+        last_harvest_tower: {},
         reports: {},
+        session_index: {},
         support_conversations: {}
     };
 }

@@ -40,14 +40,6 @@ html, body {
 @keyframes popIn { from { opacity:0; transform:scale(.92) translateY(10px); } to { opacity:1; transform:scale(1) translateY(0); } }
 @keyframes fadeUp { from { opacity:0; transform:translateY(20px); } to { opacity:1; transform:translateY(0); } }
 
-/* Offline Banner */
-#offlineBanner {
-  position: fixed; top: 0; left: 0; width: 100%; background: #ef4444; color: #fff;
-  text-align: center; padding: 10px; font-family: var(--font); font-size: 18px;
-  z-index: 10000; transform: translateY(-100%); transition: transform 0.3s ease;
-}
-#offlineBanner.show { transform: translateY(0); }
-
 /* Global User Button */
 #globalUserBtn { position: fixed; top: 16px; right: 20px; width: 48px; height: 48px; border-radius: 50%; border: 2px solid var(--border); background: var(--input-bg); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; z-index: 2000; overflow: hidden; color:var(--fg); font-weight:bold; font-size:22px; box-shadow: 0 4px 14px rgba(0,0,0,0.3);}
 #globalUserBtn:hover { border-color: var(--red); box-shadow: 0 8px 24px rgba(0,0,0,0.4); transform: scale(1.05); }
@@ -93,6 +85,18 @@ html, body {
 }
 .search-bar:focus { border-color: var(--red); box-shadow: 0 0 15px rgba(var(--theme-rgb), 0.2); }
 .search-bar::placeholder { color: var(--fg2); }
+
+.vault-toolbar { display: flex; gap: 12px; }
+.vault-toolbar .search-bar { flex: 1; min-width: 0; }
+.vault-stats-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  width: auto; white-space: nowrap; padding: 10px 18px; font-size: 19px;
+}
+.vault-stats-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (max-width: 600px) {
+  .vault-toolbar { flex-direction: column; }
+  .vault-stats-btn { width: 100%; }
+}
 
 .az-filters {
   display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
@@ -145,31 +149,8 @@ html, body {
 .popup p { font-size: 20px; color: var(--fg2); margin: 0 0 24px; line-height: 1.5; }
 .popup h2 { font-size: 28px; margin: 0 0 8px; color:var(--fg); }
 
-/* Game Launcher Specifics */
-#loadingOverlay {
-  background: #000; /* Pure black overlay */
-}
-.spinner {
-  width: 60px; height: 60px; border: 6px solid var(--border);
-  border-top: 6px solid var(--red); border-radius: 50%;
-  animation: spin 1s linear infinite; margin: 20px auto;
-}
-@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-
-#gameContainer {
-  display: none; position: fixed; inset: 0; z-index: 2500; background: #000;
-}
-#gameIframe {
-  width: 100%; height: 100%; border: none; background: #000; display: block;
-}
-#toast {
-  position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
-  background: rgba(0,0,0,0.85); color: #fff; padding: 12px 24px;
-  border-radius: 30px; border: 2px solid var(--red); z-index: 5000;
-  opacity: 0; pointer-events: none; transition: opacity 0.5s ease, transform 0.5s ease;
-  font-size: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-}
-#toast.show { opacity: 1; transform: translate(-50%, -10px); }
+/* Game Vault layout */
+.games-empty{grid-column:1/-1;text-align:center;color:var(--fg2);padding:40px 16px;font-size:20px}
 
 /* Responsive Grid Adjustments */
 @media (max-width: 1300px) { .launcher-grid { grid-template-columns: repeat(4, 1fr); } }
@@ -184,3 +165,25 @@ html, body {
   #goHomeBtn { top: 10px; left: 14px; padding: 6px 14px; font-size: 17px; }
   .az-btn { padding: 6px 10px; font-size: 17px; }
 }
+
+
+/* 55GMS catalog cards */
+.game-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 18px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.game-thumb.image-failed { display: none; }
+.game-source {
+  display: block;
+  color: var(--fg2);
+  font-size: 15px;
+  margin: -8px 0 12px;
+  letter-spacing: .02em;
+}
+#globalUserBtn { padding: 0; }

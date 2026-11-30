@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword, needsPasswordRehash } from './passwords.j
 import { moderateContent } from './moderation.js';
 import { LEGAL_POLICY_VERSIONS, legalAcceptanceRequired } from './legal-policy.js';
 import { mediaUrl } from '../lib/media-url.js';
+import { handleApiCors } from '../lib/api-cors.js';
 
 async function rejectFlaggedContent(res, value, label) {
     const result = await moderateContent(value);
@@ -21,18 +22,30 @@ async function rejectFlaggedContent(res, value, label) {
 }
 
 
-// Session validator
+// Session validator: resolve indexed sessions directly, with a one-time legacy migration.
 async function getUserBySession(sessionId) {
     if (!sessionId || !db) return null;
-    const snap = await db.ref('/accounts').once('value');
-    const accounts = snap.val() || {};
-    
-    for (const [uid, acc] of Object.entries(accounts)) {
-        if (!acc || acc.account_status === 'deleted') continue;
-        if (acc.sessions && acc.sessions[sessionId]) {
-            return { uid, account: acc };
+    const indexRef = db.ref('/session_index/' + sessionId);
+    const indexSnap = await indexRef.once('value');
+    const indexed = indexSnap.val();
+    if (indexed?.checked === true && !indexed?.uid) return null;
+    const indexedUid = typeof indexed === 'string' ? indexed : indexed?.uid;
+    if (indexedUid) {
+        const accountSnap = await db.ref('/accounts/' + indexedUid).once('value');
+        const account = accountSnap.val();
+        if (account && account.account_status !== 'deleted' && account.sessions?.[sessionId]) {
+            return { uid: indexedUid, account };
+        }
+        await indexRef.remove();
+    }
+    const accountsSnap = await db.ref('/accounts').once('value');
+    for (const [uid, account] of Object.entries(accountsSnap.val() || {})) {
+        if (account?.account_status !== 'deleted' && account?.sessions?.[sessionId]) {
+            await indexRef.set({ uid, createdAt: account.sessions[sessionId].createdAt || Date.now() });
+            return { uid, account };
         }
     }
+    await indexRef.set({ checked: true, checkedAt: Date.now() });
     return null;
 }
 
@@ -85,6 +98,8 @@ async function evaluateAndClearBans(uid, deviceId, accountObj) {
 }
 
 export default async function handler(req, res) {
+    if (!handleApiCors(req, res)) return;
+
     if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method not allowed' });
     }
@@ -186,6 +201,7 @@ export default async function handler(req, res) {
                 };
 
                 await db.ref(`/accounts/${uid}`).set(newAccount);
+                await db.ref(`/session_index/${newSessionId}`).set({ uid, createdAt: currentTimestamp });
                 await db.ref(`/chat/users/${uid}`).set({
                     status: 'online',
                     lastSeen: currentTimestamp,
@@ -243,6 +259,7 @@ export default async function handler(req, res) {
                     lastActive: admin.database.ServerValue.TIMESTAMP,
                     deviceId: clientDeviceId || "" // Storing ONLY in session scope
                 });
+                await db.ref(`/session_index/${newSessionId}`).set({ uid: targetUid, createdAt: admin.database.ServerValue.TIMESTAMP });
 
                 const { password: _, ...safeProfile } = targetAcc;
                 const resolvedAv = mediaUrl(safeProfile.avatar);
@@ -256,6 +273,7 @@ export default async function handler(req, res) {
                 
                 // Naturally deletes the device ID linkage because it is scoped entirely inside this session node
                 await db.ref(`/accounts/${user.uid}/sessions/${sessionId}`).remove();
+                await db.ref(`/session_index/${sessionId}`).remove();
                 return res.status(200).json({ success: true });
             }
 
@@ -426,6 +444,7 @@ export default async function handler(req, res) {
                 
                 if (payload.sessionId) {
                     await db.ref(`/accounts/${user.uid}/sessions/${payload.sessionId}`).remove();
+                    await db.ref(`/session_index/${payload.sessionId}`).remove();
                 }
                 return res.status(200).json({ success: true });
             }
@@ -441,8 +460,10 @@ export default async function handler(req, res) {
                     return res.status(401).json({ error: 'Incorrect password.' });
                 }
                 
+                const sessionKeys = Object.keys(user.account.sessions || {});
                 await db.ref(`/accounts/${user.uid}/account_status`).set('deleted');
                 await db.ref(`/accounts/${user.uid}/sessions`).remove();
+                await Promise.all(sessionKeys.map((sid) => db.ref(`/session_index/${sid}`).remove().catch(() => {})));
                 return res.status(200).json({ success: true });
             }
 

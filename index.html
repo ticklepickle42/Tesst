@@ -7,6 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script src="/js/api-origin.js"></script>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <meta name="description" content="BSMS Web is the central digital hub for Boiling Springs Middle School. Access your unified account, rooms, countdown, and more."/>
@@ -36,6 +37,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script defer src="https://cdn.vercel-insights.com/v1/script.js"></script>
 
 <link rel="stylesheet" href="/css/styles.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/index.css">
 </head>
 <body>
@@ -94,6 +98,19 @@ SPDX-License-Identifier: AGPL-3.0-only
       <h1>Welcome to <span>BSMS Web</span></h1>
       <p>The meticulously designed, unified digital ecosystem for Boiling Springs Middle School. Connect, track, and elevate your experience.</p>
       <div id="heroAuthContainer"></div>
+    </div>
+  </section>
+
+  <!-- The Last Harvest event promotion -->
+  <section class="lh-home-promo reveal" aria-labelledby="lh-home-promo-title">
+    <div class="lh-home-promo-card">
+      <div class="lh-home-promo-art" role="img" aria-label="The Last Harvest"><span class="lh-home-promo-logo"><small>THE LAST</small><b>HARVEST</b></span></div>
+      <div class="lh-home-promo-copy">
+        <p class="lh-home-promo-eyebrow">BSMS WEB · LIMITED-TIME EVENT</p>
+        <h2 id="lh-home-promo-title">THE LAST <span>HARVEST</span></h2>
+        <p>A 16-bit autumn adventure awaits. Explore Hearthvale, meet its residents, and help save the Everfeast.</p>
+        <a class="lh-home-promo-play" href="/last-harvest">PLAY THE EVENT <span aria-hidden="true">▶</span></a>
+      </div>
     </div>
   </section>
 
@@ -449,5 +466,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 </div>
 <script src="/js/home-page.js"></script>
 <script src="/js/home.js"></script>
+<script src="/js/last-harvest-announcement.js?v=2" defer></script>
 </body>
 </html>

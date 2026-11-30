@@ -5,7 +5,8 @@
  */
 
 import express from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+import crypto from 'node:crypto';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import path from 'path';
@@ -15,11 +16,13 @@ import authHandler from './api/auth.js';
 import adminHandler from './api/admin.js';
 import chatHandler from './api/chat.js';
 import gamesHandler from './api/games.js';
+import gameStatsHandler from './api/games/stats.js';
 import exportDataHandler from './api/export-data.js';
 import profanityFilterHandler from './api/profanity-filter.js';
 import linkPreviewHandler from './api/link-preview.js';
 import announcementsHandler from './api/announcements.js';
 import versionHandler from './api/version.js';
+import lastHarvestHandler from './api/last-harvest.js';
 import reportsHandler from './api/reports.js';
 import supportConversationsHandler from './api/support-conversations.js';
 import legalHandler from './api/legal.js';
@@ -36,6 +39,74 @@ app.set('trust proxy', 1);
 
 const httpServer = createServer(app);
 const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+
+app.get('/health', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(200).json({ ok: true, service: 'bsms-web-api' });
+});
+
+const allowedOrigins = new Set([
+    'https://bsms-web.com',
+    'https://www.bsms-web.com',
+    'https://dev1.bsms-web.com',
+    'https://bsms-web.vercel.app',
+    'https://bsms-web-dev2.vercel.app',
+    'https://dev2.bsms-web.com',
+    'https://bsms-web-beta.vercel.app',
+    'https://bsms-web-development.vercel.app',
+    'https://bsms-web-dev3.vercel.app',
+    'https://dev7.bsms-web.com',
+    'https://bsms-web-dev7.vercel.app',
+    'http://localhost:3000',
+    ...String(process.env.APP_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)
+]);
+
+function isAllowedBrowserOrigin(origin, req) {
+    if (allowedOrigins.has(origin)) return true;
+    const host = req.get('Host');
+    if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
+    try {
+        const parsed = new URL(origin);
+        if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return true;
+        if (parsed.protocol === 'https:' && (parsed.hostname.endsWith('.run.app') || parsed.hostname.endsWith('.aistudio.google.com'))) {
+            return true;
+        }
+    } catch {}
+    return false;
+}
+
+function apiCors(req, res, next) {
+    const origin = req.get('Origin');
+    if (origin && !isAllowedBrowserOrigin(origin, req)) {
+        return res.status(403).json({ error: 'Origin is not allowed.' });
+    }
+    if (origin) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Session-ID, X-Device-ID, X-UID, Authorization');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+    }
+    return next();
+}
+
+const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    keyGenerator: (req) => {
+        const sessionId = String(req.get('X-Session-ID') || '').trim();
+        if (sessionId) return 'session:' + crypto.createHash('sha256').update(sessionId).digest('hex');
+        return ipKeyGenerator(req.ip);
+    },
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please try again shortly.' },
+    skip: (req) => req.path.startsWith('/chess') || req.path === '/health'
+});
 
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -59,8 +130,25 @@ const pageFileLimiter = rateLimit({
     limit: 300,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    message: { error: 'Too many page requests. Please try again shortly.' }
+    message: { error: 'Too many page requests. Please try again shortly.' },
+    skip: (req) => req.path.startsWith('/game-assets/')
 });
+
+const gameAssetLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 1800,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many game asset requests. Please try again shortly.' }
+});
+
+app.use('/api', apiCors);
+app.use('/games/saves', apiCors);
+app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(200).json({ ok: true, status: 'ok', service: 'bsms-web-api' });
+});
+app.use('/raw', apiCors);
 
 // Body parsers
 app.use(express.json({ limit: '10mb' }));
@@ -75,13 +163,16 @@ app.get('/event/halloween-haunt', (req, res) => res.redirect(301, '/events'));
 app.all('/api/halloween-haunt', (req, res) => res.status(410).json({ error: 'This event has ended.' }));
 
 // API Routes
+app.use('/api', apiLimiter);
 app.use('/api/auth', authLimiter);
+app.use('/games/saves', apiLimiter);
 app.use('/raw', rawFileLimiter);
 
 app.use('/api/auth', (req, res) => authHandler(req, res));
 app.use('/api/admin', (req, res) => adminHandler(req, res));
 app.use('/api/chat', (req, res) => chatHandler(req, res));
 app.use('/api/games/saves', (req, res) => gamesHandler(req, res));
+app.use('/api/games/stats', (req, res) => gameStatsHandler(req, res));
 app.use('/games/saves', (req, res) => gamesHandler(req, res));
 app.use('/api/games', (req, res) => gamesHandler(req, res));
 app.use('/api/link-preview', (req, res) => linkPreviewHandler(req, res));
@@ -89,6 +180,7 @@ app.use('/api/export-data', (req, res) => exportDataHandler(req, res));
 app.use('/api/profanity-filter', (req, res) => profanityFilterHandler(req, res));
 app.use('/api/announcements', (req, res) => announcementsHandler(req, res));
 app.use('/api/version', (req, res) => versionHandler(req, res));
+app.use('/api/last-harvest', (req, res) => lastHarvestHandler(req, res));
 app.use('/api/reports', (req, res) => reportsHandler(req, res));
 app.use('/api/support-conversations', (req, res) => supportConversationsHandler(req, res));
 app.use('/api/legal', (req, res) => legalHandler(req, res));
@@ -102,7 +194,7 @@ app.post('/api/chess/beacon', express.text({ type: '*/*', limit: '1mb' }), (req,
         } else if (Buffer.isBuffer(body)) {
             try { body = JSON.parse(body.toString('utf8')); } catch { body = {}; }
         }
-        return chessHandler({ method: 'POST', body: body || {}, query: req.query }, res);
+        return chessHandler({ method: 'POST', headers: req.headers, body: body || {}, query: req.query }, res);
     } catch {
         return res.status(200).json({ ok: true });
     }
@@ -311,8 +403,12 @@ app.get('/api/members', (req, res) => {
     return res.json({ members: localList, onlineCount: getAllActiveUsers().length });
 });
 
-app.post('/api/members/sync', (req, res) => {
-    const { memberId, username, avatar, pfp, elo, wins, draws, losses, streak, badges } = req.body || {};
+app.post('/api/members/sync', express.text({ type: 'text/plain', limit: '1mb' }), (req, res) => {
+    let parsedBody = req.body;
+    if (typeof parsedBody === 'string') {
+        try { parsedBody = JSON.parse(parsedBody); } catch { parsedBody = {}; }
+    }
+    const { memberId, username, avatar, pfp, elo, wins, draws, losses, streak, badges } = parsedBody || {};
     if (!username || typeof username !== 'string') {
         return res.status(400).json({ error: 'username is required' });
     }
@@ -1253,8 +1349,122 @@ app.get('/raw/package.json', (req, res) => res.type('text/plain').sendFile(path.
 app.get('/raw/vercel.json', (req, res) => res.type('text/plain').sendFile(path.join(__dirname, 'vercel.json')));
 app.get('/raw/server.js', (req, res) => res.type('text/plain').sendFile(path.join(__dirname, 'server.js')));
 
+// Apply a dedicated limit to game assets before the general page-file limit.
+app.use('/game-assets', gameAssetLimiter);
+
 // Rate-limit routes that read and serve individual page files.
 app.use(pageFileLimiter);
+
+// Same-origin proxy for the approved 55GMS game repositories.
+app.options(/^\/game-assets\/(.+)$/, (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    return res.status(204).end();
+});
+
+app.all(/^\/game-assets\/(.+)$/, async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (!['GET', 'HEAD'].includes(req.method)) {
+        return res.status(405).setHeader('Allow', 'GET, HEAD, OPTIONS').send('Method not allowed.');
+    }
+    try {
+        const parts = String(req.params[0] || '').split('/');
+        const [owner, repository, ref, ...fileParts] = parts;
+        const filePath = fileParts.join('/');
+        if (
+            owner !== '55gms' ||
+            !['55GMS', 'assets'].includes(repository) ||
+            !ref || !/^[A-Za-z0-9._-]+$/.test(ref) ||
+            !filePath || fileParts.some((part) => !part || part === '.' || part === '..' || part.includes('\\'))
+        ) {
+            return res.status(400).send('Invalid game asset path.');
+        }
+        const upstreamUrl = 'https://raw.githubusercontent.com/' + [owner, repository, ref, filePath].join('/');
+        const upstreamHeaders = { 'User-Agent': 'BSMS-Web-Game-Asset-Proxy' };
+        const range = req.get('Range');
+        if (range) upstreamHeaders.Range = range;
+        const upstream = await fetch(upstreamUrl, {
+            method: req.method,
+            redirect: 'follow',
+            signal: AbortSignal.timeout(20000),
+            headers: upstreamHeaders
+        });
+        if (!upstream.ok) {
+            return res.status(upstream.status).send('Game asset unavailable.');
+        }
+        const declaredLength = Number(upstream.headers.get('content-length') || 0);
+        if (declaredLength > 50 * 1024 * 1024) {
+            return res.status(413).send('Game asset is too large.');
+        }
+        let bytes = req.method === 'HEAD' ? Buffer.alloc(0) : Buffer.from(await upstream.arrayBuffer());
+        if (bytes.length > 50 * 1024 * 1024) {
+            return res.status(413).send('Game asset is too large.');
+        }
+        const extension = filePath.split('.').pop().toLowerCase();
+        const mimeTypes = {
+            html: 'text/html; charset=utf-8',
+            htm: 'text/html; charset=utf-8',
+            js: 'text/javascript; charset=utf-8',
+            mjs: 'text/javascript; charset=utf-8',
+            cjs: 'text/javascript; charset=utf-8',
+            css: 'text/css; charset=utf-8',
+            json: 'application/json; charset=utf-8',
+            svg: 'image/svg+xml',
+            png: 'image/png',
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            gif: 'image/gif',
+            webp: 'image/webp',
+            avif: 'image/avif',
+            ico: 'image/x-icon',
+            mp3: 'audio/mpeg',
+            mp4: 'video/mp4',
+            webm: 'video/webm',
+            wasm: 'application/wasm',
+            woff: 'font/woff',
+            woff2: 'font/woff2',
+            ttf: 'font/ttf',
+            otf: 'font/otf',
+            xml: 'application/xml',
+            txt: 'text/plain; charset=utf-8'
+        };
+        const contentType = mimeTypes[extension] || upstream.headers.get('content-type') || 'application/octet-stream';
+        if (/^(text\/|application\/(?:javascript|json|xml)|image\/svg\+xml)/i.test(contentType)) {
+            let source = bytes.toString('utf8');
+            source = source
+                .replace(/https?:\/\/raw\.githubusercontent\.com\/(55gms)\/(55GMS|assets)\/([^/"'\s)]+)\/([^"'\s)]+)/gi, '/game-assets/$1/$2/$3/$4')
+                .replace(/https?:\/\/cdn\.jsdelivr\.net\/gh\/55gms\/(55GMS|assets)@([^/"'\s)]+)\/([^"'\s)]+)/gi, '/game-assets/55gms/$1/$2/$3')
+                .replace(/https?:\/\/(?:www\.)?55gms\.com\/assets\//gi, '/game-assets/55gms/55GMS/main/static/assets/')
+                .replace(/https?:\/\/(?:www\.)?55gms\.com\/img\//gi, '/game-assets/55gms/55GMS/main/static/img/')
+                .replace(/https?:\/\/(?:www\.)?55gms\.com\/misc\//gi, '/game-assets/55gms/55GMS/main/static/misc/')
+                .replace(/(["'(=])\/assets\//g, '$1/game-assets/55gms/55GMS/main/static/assets/')
+                .replace(/(["'(=])\/img\//g, '$1/game-assets/55gms/55GMS/main/static/img/')
+                .replace(/(["'(=])\/misc\//g, '$1/game-assets/55gms/55GMS/main/static/misc/');
+            bytes = Buffer.from(source);
+        }
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        for (const header of ['accept-ranges', 'content-range', 'etag', 'last-modified']) {
+            const value = upstream.headers.get(header);
+            if (value) res.setHeader(header, value);
+        }
+        const upstreamLength = upstream.headers.get('content-length');
+        if (req.method === 'HEAD' && upstreamLength) res.setHeader('Content-Length', upstreamLength);
+        else res.setHeader('Content-Length', String(bytes.length));
+        return res.status(upstream.status).send(bytes);
+    } catch (error) {
+        console.error('[BSMS Web :: Game Asset Proxy]', error);
+        return res.status(502).send('Unable to retrieve game asset.');
+    }
+});
 
 // Clean URLs
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
@@ -1264,6 +1474,9 @@ app.get('/accounts', (req, res) => res.sendFile(path.join(__dirname, 'accounts.h
 app.get('/chat', (req, res) => res.sendFile(path.join(__dirname, 'chat.html')));
 app.get('/countdown', (req, res) => res.sendFile(path.join(__dirname, 'countdown.html')));
 app.get('/g', (req, res) => res.sendFile(path.join(__dirname, 'g.html')));
+app.get('/g/:gameSlug', (req, res) => res.sendFile(path.join(__dirname, 'game-player.html')));
+app.get('/game-player', (req, res) => res.sendFile(path.join(__dirname, 'game-player.html')));
+app.get('/game-player.html', (req, res) => res.sendFile(path.join(__dirname, 'game-player.html')));
 app.get('/support', (req, res) => res.sendFile(path.join(__dirname, 'support.html')));
 app.get('/contact', (req, res) => res.redirect(301, '/support'));
 app.get('/bug-report', (req, res) => res.redirect(302, '/support?type=bug'));
@@ -1273,6 +1486,11 @@ app.get('/401', (req, res) => res.status(401).sendFile(path.join(__dirname, '401
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin/index.html')));
 app.get('/users', (req, res) => res.sendFile(path.join(__dirname, 'users.html')));
 app.get('/events', (req, res) => res.sendFile(path.join(__dirname, 'events.html')));
+app.get('/last-harvest', (req, res) => res.sendFile(path.join(__dirname, 'last-harvest.html')));
+app.get('/last-harvest.html', (req, res) => res.sendFile(path.join(__dirname, 'last-harvest.html')));
+app.get('/offline', (req, res) => res.sendFile(path.join(__dirname, 'offline.html')));
+app.get('/offline.html', (req, res) => res.sendFile(path.join(__dirname, 'offline.html')));
+app.get('/service-worker.js', (req, res) => res.sendFile(path.join(__dirname, 'service-worker.js')));
 app.get('/terms', (req, res) => res.sendFile(path.join(__dirname, 'terms.html')));
 app.get('/verity', (req, res) => res.sendFile(path.join(__dirname, 'verity.html')));
 app.get('/metadata.json', (req, res) => res.sendFile(path.join(__dirname, 'metadata.json')));
@@ -1292,7 +1510,9 @@ app.get('/verity.html', (req, res) => res.sendFile(path.join(__dirname, 'verity.
 // Serve only intentionally public asset directories.
 app.use('/admin', express.static(path.join(__dirname, 'admin'), { dotfiles: 'deny', index: false }));
 app.use('/assets', express.static(path.join(__dirname, 'public', 'assets'), { dotfiles: 'deny', index: false }));
+app.use('/audio', express.static(path.join(__dirname, 'audio'), { dotfiles: 'deny', index: false }));
 app.use('/css', express.static(path.join(__dirname, 'css'), { dotfiles: 'deny', index: false }));
+app.use('/data', express.static(path.join(__dirname, 'data'), { dotfiles: 'deny', index: false }));
 app.use('/img', express.static(path.join(__dirname, 'img'), { dotfiles: 'deny', index: false }));
 app.use('/js', express.static(path.join(__dirname, 'js'), { dotfiles: 'deny', index: false }));
 

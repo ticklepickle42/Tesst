@@ -5,6 +5,7 @@
  */
 
 import { db } from './db.js';
+import { handleApiCors } from '../lib/api-cors.js';
 
 // Shared in-process state (used directly by server.js and warm serverless instances)
 export const chessOnlineState = {
@@ -1046,13 +1047,7 @@ export function processOnlineAction(action, body) {
 }
 
 export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Session-ID');
-
-    if (req.method === 'OPTIONS') {
-        return res.status(200).end();
-    }
+    if (!handleApiCors(req, res)) return;
 
     await loadStateFromDbIfNeeded();
 

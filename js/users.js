@@ -25,7 +25,8 @@ const UI = {
     showDavidModal: (name) => { document.getElementById('dbmUserDisplay').innerText = name; UI.openModal('davidBadgeModal'); },
     showGothamModal: (name) => { document.getElementById('gbmUserDisplay').innerText = name; UI.openModal('gothamBadgeModal'); },
     showPirateModal: (name) => { document.getElementById('pbmUserDisplay').innerText = name; UI.openModal('pirateBadgeModal'); },
-    showTomModal: (name) => { document.getElementById('tbmUserDisplay').innerText = name; UI.openModal('tomBadgeModal'); }
+    showTomModal: (name) => { document.getElementById('tbmUserDisplay').innerText = name; UI.openModal('tomBadgeModal'); },
+    showDiavoloModal: (name) => { document.getElementById('dvbmUserDisplay').innerText = name; UI.openModal('diavoloBadgeModal'); }
 };
 
 const DirectoryApp = {
@@ -86,6 +87,7 @@ const DirectoryApp = {
         else if (type === 'gotham') UI.showGothamModal(name);
         else if (type === 'pirate') UI.showPirateModal(name);
         else if (type === 'tom') UI.showTomModal(name);
+        else if (type === 'diavolo') UI.showDiavoloModal(name);
     },
 
     buildAvatarHTML: function(u, eager = false) {
@@ -255,6 +257,9 @@ const DirectoryApp = {
         }
         if (badges.tom_pearl) {
             b += `<span class="boss-badge-tom" title="Defeated Tom Pearl (2,000 ELO)" data-uid="${uidAttr}" onclick="DirectoryApp.openBadgeModal(event,'tom',this.dataset.uid)"><img src="/img/bots/tom_pearl.jpg" alt="" style="width:13px;height:13px;object-fit:cover;border-radius:3px;"> Nutella Nemesis</span>`;
+        }
+        if (badges.diavolo) {
+            b += `<span class="boss-badge-diavolo" title="Defeated Diavolo (2,040 ELO)" data-uid="${uidAttr}" onclick="DirectoryApp.openBadgeModal(event,'diavolo',this.dataset.uid)"><img src="/img/bots/diavolo.jpg" alt="" style="width:13px;height:13px;object-fit:cover;border-radius:3px;"> Time Eraser</span>`;
         }
         return b;
     },

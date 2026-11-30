@@ -25,14 +25,16 @@
       "source": "/contact",
       "destination": "/support",
       "permanent": true
-    },
+    }
+  ],
+  "rewrites": [
     {
-      "source": "/event/halloween-haunt",
-      "destination": "/events",
-      "permanent": true
+      "source": "/g/:gameSlug",
+      "destination": "/game-player?slug=:gameSlug"
     }
   ],
   "git": {
     "deploymentEnabled": false
-  }
+  },
+  "$schema": "https://openapi.vercel.sh/vercel.json"
 }
