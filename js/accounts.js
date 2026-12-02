@@ -32,10 +32,15 @@ window.addEventListener('hashchange', handleHash);
 function init() {
     const raw = localStorage.getItem(SESSION_KEY);
     if (raw) {
-        authSession = JSON.parse(raw);
-        if(authSession.loggedIn && authSession.uid) {
-            fetchCloudProfile();
-            return;
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && parsed.loggedIn && parsed.uid) {
+                authSession = parsed;
+                fetchCloudProfile();
+                return;
+            }
+        } catch (e) {
+            localStorage.removeItem(SESSION_KEY);
         }
     }
     
@@ -141,7 +146,7 @@ function handleHash() {
     let hash = window.location.hash || '#';
     
     setTimeout(() => {
-        document.getElementById('initLoadingScreen').classList.remove('show');
+        document.getElementById('initLoadingScreen')?.classList.remove('show');
         
         if (authSession && authSession.loggedIn) {
             showScreen('appShell');
@@ -317,6 +322,7 @@ async function logout() {
         console.warn("[BSMS Web :: Auth] Backend logout failed, clearing locally.");
     }
     localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem('bsms_session');
     authSession = null; currentAccountData = null; pendingAvatarBase64 = null;
     window.dispatchEvent(new Event('bsms:auth-changed'));
     showToast("Logged out.");
@@ -537,16 +543,39 @@ function updateBioPreview() {
     }
 }
 
+function safeAvatarUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^\/(?!\/)/.test(trimmed)) return trimmed;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+    } catch {}
+    return '';
+}
+
 function renderAvatarPreview() {
     const container = document.getElementById('avatarPreviewContainer');
     const removeBtn = document.getElementById('removeAvatarBtn');
-    const avatarSource = pendingAvatarPreviewUrl || (typeof pendingAvatarBase64 === 'string' ? pendingAvatarBase64 : '');
+    const avatarSource = safeAvatarUrl(pendingAvatarPreviewUrl || (typeof pendingAvatarBase64 === 'string' ? pendingAvatarBase64 : ''));
+    const fallbackChar = ((document.getElementById('profileDisplayName').value || authSession?.username || '?')).charAt(0).toUpperCase();
+    container.replaceChildren();
     if (avatarSource) {
-        container.innerHTML = `<img src="${avatarSource}" onerror="this.onerror=null;const p=this.parentElement;this.remove();p.textContent=(document.getElementById('profileDisplayName').value||authSession.username||'?').charAt(0).toUpperCase();p.style.border='3px solid var(--red)'">`;
+        const img = document.createElement('img');
+        img.src = avatarSource;
+        img.alt = 'Avatar';
+        img.onerror = function() {
+            this.onerror = null;
+            this.remove();
+            container.textContent = ((document.getElementById('profileDisplayName').value || authSession?.username || '?')).charAt(0).toUpperCase();
+            container.style.border = '3px solid var(--red)';
+        };
+        container.appendChild(img);
         container.style.border = "none";
         if (removeBtn) removeBtn.style.display = 'inline-block';
     } else {
-        container.innerHTML = (document.getElementById('profileDisplayName').value || authSession.username).charAt(0).toUpperCase();
+        container.textContent = fallbackChar;
         container.style.border = "3px solid var(--red)";
         if (removeBtn) removeBtn.style.display = 'none';
     }
@@ -606,7 +635,8 @@ function handleAvatarUpload(e) {
                 if (!blob) return showAlert('Could not prepare this image.');
                 try {
                     const sessionId = localStorage.getItem('session_id') || '';
-                    const ticketResponse = await fetch(`${window.BSMS_MEDIA_ORIGIN || 'https://media.bsms-web.com'}/v1/media-upload-ticket`, {
+                    const mediaOrigin = window.BSMS_MEDIA_ORIGIN || window.location.origin;
+                    const ticketResponse = await fetch(`${mediaOrigin}/v1/media-upload-ticket`, {
                         method: 'POST',
                         mode: 'cors',
                         cache: 'no-store',
@@ -796,16 +826,33 @@ async function loadSessions() {
         for (const [sid, sData] of Object.entries(data.sessions)) {
             const isCurrent = sid === freshSessionId;
             const lastActive = new Date(sData.lastActive).toLocaleString();
-            
+
             const card = document.createElement('div');
             card.className = `session-card ${isCurrent ? 'current' : ''}`;
-            card.innerHTML = `
-                <div class="session-info">
-                    <strong>${isCurrent ? 'This Device' : 'Other Device'}</strong>
-                    <span>Last Active: ${lastActive}</span>
-                </div>
-                ${!isCurrent ? `<button class="btn sec" style="width:auto; margin:0; padding:6px 12px; font-size:16px;" onclick="revokeSession('${sid}')">Revoke</button>` : `<span style="color:var(--red); font-weight:bold;">Active</span>`}
-            `;
+
+            const info = document.createElement('div');
+            info.className = 'session-info';
+            const title = document.createElement('strong');
+            title.textContent = isCurrent ? 'This Device' : 'Other Device';
+            const timeSpan = document.createElement('span');
+            timeSpan.textContent = `Last Active: ${lastActive}`;
+            info.append(title, timeSpan);
+            card.appendChild(info);
+
+            if (!isCurrent) {
+                const btn = document.createElement('button');
+                btn.className = 'btn sec';
+                btn.style.cssText = 'width:auto; margin:0; padding:6px 12px; font-size:16px;';
+                btn.textContent = 'Revoke';
+                btn.addEventListener('click', () => revokeSession(sid));
+                card.appendChild(btn);
+            } else {
+                const badge = document.createElement('span');
+                badge.style.cssText = 'color:var(--red); font-weight:bold;';
+                badge.textContent = 'Active';
+                card.appendChild(badge);
+            }
+
             container.appendChild(card);
         }
     } catch(err) {
@@ -884,6 +931,7 @@ async function executeFinalDeletion(password) {
         
         closePopup('deleteCountdownModal');
         localStorage.removeItem(SESSION_KEY);
+        localStorage.removeItem('bsms_session');
         authSession = null;
         showAlert("Account successfully deleted.");
         setTimeout(() => window.location.hash = '#login', 1500);

@@ -49,23 +49,37 @@
                 }
 
                 // Sync Avatar
-                const latestAvatar = remote.avatar || "";
+                const rawAvatar = typeof remote.avatar === 'string' ? remote.avatar.trim() : '';
+                let latestAvatar = '';
+                if (rawAvatar && /^\/(?!\/)/.test(rawAvatar)) {
+                    latestAvatar = rawAvatar;
+                } else if (rawAvatar) {
+                    try {
+                        const parsed = new URL(rawAvatar);
+                        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') latestAvatar = rawAvatar;
+                    } catch {}
+                }
                 if (session.pfp !== latestAvatar) {
                     session.pfp = latestAvatar;
                     updated = true;
-                    
+
                     // DOM Updates for Avatar (Images and Container Fallbacks)
                     document.querySelectorAll('.profile-avatar-img, .avatar-preview img').forEach(img => {
                         img.src = latestAvatar;
                     });
-                    
+
                     // If no avatar exists, fall back to initial letter dynamically
                     document.querySelectorAll('.avatar-container').forEach(container => {
+                        container.replaceChildren();
                         if (latestAvatar) {
-                            container.innerHTML = `<img src="${latestAvatar}" style="width:100%;height:100%;object-fit:cover;">`;
+                            const img = document.createElement('img');
+                            img.src = latestAvatar;
+                            img.alt = 'Avatar';
+                            img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+                            container.appendChild(img);
                             container.style.border = "none";
                         } else {
-                            container.innerHTML = latestName.charAt(0).toUpperCase();
+                            container.textContent = String(latestName || '?').charAt(0).toUpperCase();
                             container.style.border = "3px solid var(--red)";
                         }
                     });

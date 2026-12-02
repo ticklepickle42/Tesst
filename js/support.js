@@ -93,14 +93,27 @@
     stepsInput.placeholder = feature ? 'How do you imagine this feature working?' : '1. Open the page\n2. Try the action\n3. Describe what happened';
   }
 
+  function safeMediaUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) return '';
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+    } catch (_) {}
+    return '';
+  }
+
   function showSignedIn(session) {
     document.getElementById('contactDisplayName').textContent = session.displayName || session.username || 'BSMS Web user';
     document.getElementById('contactUsername').textContent = '@' + (session.username || 'unknown');
     const avatar = document.getElementById('contactAvatar');
-    if (session.pfp) {
+    const pfpUrl = safeMediaUrl(session.pfp || session.avatar);
+    if (pfpUrl) {
       const img = document.createElement('img');
       img.alt = '';
-      img.src = session.pfp;
+      img.src = pfpUrl;
       avatar.replaceChildren(img);
     } else {
       avatar.textContent = (session.displayName || session.username || 'B').charAt(0).toUpperCase();

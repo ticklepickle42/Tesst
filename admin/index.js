@@ -87,10 +87,23 @@ const Admin = {
         }
     },
 
+    safeUrl: function(raw) {
+        if (typeof raw !== 'string') return '';
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+        if (/^\/(?!\/)/.test(trimmed)) return trimmed;
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+        } catch {}
+        return '';
+    },
+
     buildPfpHTML: function(acc, large = false) {
-        const initial = ((acc.displayName || acc.username || '?').charAt(0)).toUpperCase();
-        if (acc.avatar && acc.avatar.trim() !== '') {
-            return `<img src="${acc.avatar}" alt="PFP">`;
+        const initial = this.escapeHTML(((acc.displayName || acc.username || '?').charAt(0)).toUpperCase());
+        const avatarUrl = this.safeUrl(acc.avatar || '');
+        if (avatarUrl) {
+            return `<img src="${this.escapeHTML(avatarUrl)}" alt="PFP">`;
         }
         return initial;
     },
@@ -188,26 +201,32 @@ const Admin = {
 
             const creatorDisp = acc.creator_session_id ? `${acc.creator_session_id.substring(0, 10)}...` : (acc.sessions ? `${Object.keys(acc.sessions)[0]?.substring(0, 10)}...` : 'N/A');
 
+            const safeUid = this.escapeHTML(uid);
+            const safeUsername = this.escapeHTML(acc.username || 'N/A');
+            const safeDisplayName = this.escapeHTML(acc.displayName || '');
+            const safeStatus = this.escapeHTML(status);
+            const safeCreatorDisp = this.escapeHTML(creatorDisp);
+
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td style="text-align:center;">
-                    <input type="checkbox" ${canSelect ? '' : 'disabled style="display:' + (isOwner ? 'inline-block' : 'none') + ';" title="Only the owner can bulk ban accounts"'} 
+                    <input type="checkbox" data-uid="${safeUid}" ${canSelect ? '' : 'disabled style="display:' + (isOwner ? 'inline-block' : 'none') + ';" title="Only the owner can bulk ban accounts"'} 
                            ${isChecked ? 'checked' : ''} 
-                           onchange="Admin.toggleSelect('${uid}', this.checked)">
+                           onchange="Admin.toggleSelect(this.dataset.uid, this.checked)">
                 </td>
                 <td><div class="pfp-cell">${this.buildPfpHTML(acc)}</div></td>
-                <td style="color:var(--fg2); font-size:11px;">${uid}</td>
+                <td style="color:var(--fg2); font-size:11px;">${safeUid}</td>
                 <td>
-                    <strong style="color:var(--fg);">${acc.username || 'N/A'}</strong>
-                    <div style="color:var(--fg2); font-size:11px;">${acc.displayName || ''}</div>
+                    <strong style="color:var(--fg);">${safeUsername}</strong>
+                    <div style="color:var(--fg2); font-size:11px;">${safeDisplayName}</div>
                 </td>
                 <td>${badges.join(' ') || '<span style="color:var(--fg2)">User</span>'}</td>
                 <td>
-                    <span class="badge ${status}">${status}</span>
+                    <span class="badge ${safeStatus}">${safeStatus}</span>
                     ${expiryText}
                 </td>
-                <td style="font-size:11px; color:var(--fg2);">${creatorDisp}</td>
-                <td><button class="btn sm ${isMod ? 'sec' : ''}" onclick="Admin.openEditModal('${uid}')">${isMod ? 'View Details' : 'Manage'}</button></td>
+                <td style="font-size:11px; color:var(--fg2);">${safeCreatorDisp}</td>
+                <td><button class="btn sm ${isMod ? 'sec' : ''}" data-uid="${safeUid}" onclick="Admin.openEditModal(this.dataset.uid)">${isMod ? 'View Details' : 'Manage'}</button></td>
             `;
             tbody.appendChild(tr);
         }
@@ -300,12 +319,13 @@ const Admin = {
 
         for (const [devId, info] of entries) {
             const exp = info.ban_expires ? new Date(info.ban_expires).toLocaleString() : 'Permanent';
+            const safeDevId = this.escapeHTML(devId);
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td><strong>${devId}</strong></td>
-                <td>${info.reason || '---'}</td>
-                <td style="color:var(--warn);">${exp}</td>
-                <td>${isMod ? '<span style="color:var(--fg2);">Read-Only</span>' : `<button class="btn sec sm" onclick="Admin.unbanDevice('${devId}')">Unban Device</button>`}</td>
+                <td><strong>${safeDevId}</strong></td>
+                <td>${this.escapeHTML(info.reason || '---')}</td>
+                <td style="color:var(--warn);">${this.escapeHTML(exp)}</td>
+                <td>${isMod ? '<span style="color:var(--fg2);">Read-Only</span>' : `<button class="btn sec sm" data-devid="${safeDevId}" onclick="Admin.unbanDevice(this.dataset.devid)">Unban Device</button>`}</td>
             `;
             tbody.appendChild(tr);
         }
@@ -433,21 +453,39 @@ const Admin = {
                 const isDevBanned = Boolean(this.bannedDevicesCache[devId]);
 
                 const tr = document.createElement('tr');
-                tr.innerHTML = `
-                    <td>
-                        <div><strong>Device:</strong> ${devId}</div>
-                        <div style="font-size:11px; color:var(--fg2);">Session: ${sid}</div>
-                    </td>
-                    <td>${lastAct}</td>
-                    <td style="display:flex; gap:6px;">
-                        ${isMod ? '<span style="color:var(--fg2);">Read-Only</span>' : `
-                        <button class="btn warn sm" onclick="Admin.banDeviceFromModal('${devId}')">
-                            ${isDevBanned ? 'Update Device Ban' : 'Ban Device'}
-                        </button>
-                        <button class="btn sec sm" onclick="Admin.revokeSession('${uid}', '${sid}')">Revoke</button>
-                        `}
-                    </td>
-                `;
+                const infoTd = document.createElement('td');
+                const devLine = document.createElement('div');
+                const devStrong = document.createElement('strong');
+                devStrong.textContent = 'Device: ';
+                devLine.append(devStrong, document.createTextNode(String(devId)));
+                const sidLine = document.createElement('div');
+                sidLine.style.cssText = 'font-size:11px; color:var(--fg2);';
+                sidLine.textContent = `Session: ${sid}`;
+                infoTd.append(devLine, sidLine);
+
+                const timeTd = document.createElement('td');
+                timeTd.textContent = lastAct;
+
+                const actTd = document.createElement('td');
+                actTd.style.cssText = 'display:flex; gap:6px;';
+                if (isMod) {
+                    const ro = document.createElement('span');
+                    ro.style.color = 'var(--fg2)';
+                    ro.textContent = 'Read-Only';
+                    actTd.appendChild(ro);
+                } else {
+                    const banBtn = document.createElement('button');
+                    banBtn.className = 'btn warn sm';
+                    banBtn.textContent = isDevBanned ? 'Update Device Ban' : 'Ban Device';
+                    banBtn.addEventListener('click', () => Admin.banDeviceFromModal(devId));
+                    const revBtn = document.createElement('button');
+                    revBtn.className = 'btn sec sm';
+                    revBtn.textContent = 'Revoke';
+                    revBtn.addEventListener('click', () => Admin.revokeSession(uid, sid));
+                    actTd.append(banBtn, revBtn);
+                }
+
+                tr.append(infoTd, timeTd, actTd);
                 sessBody.appendChild(tr);
             }
         } else {
@@ -580,16 +618,23 @@ const Admin = {
     buildDBTreeNode: function(path, val) {
         const wrap = document.createElement('div');
         wrap.className = 'tree-node';
+        const labelText = path.split('/').pop() || 'root';
 
         if (typeof val === 'object' && val !== null) {
             const header = document.createElement('div');
-            header.innerHTML = `<span class="tree-key">▼ ${path.split('/').pop() || 'root'}</span> <span style="color:var(--fg2);font-size:11px;">(${Array.isArray(val) ? 'Array' : 'Object'}: ${Object.keys(val).length} keys)</span>`;
-            
+            const keySpan = document.createElement('span');
+            keySpan.className = 'tree-key';
+            keySpan.textContent = '▼ ' + labelText;
+            const metaSpan = document.createElement('span');
+            metaSpan.style.cssText = 'color:var(--fg2);font-size:11px;';
+            metaSpan.textContent = ` (${Array.isArray(val) ? 'Array' : 'Object'}: ${Object.keys(val).length} keys)`;
+            header.append(keySpan, metaSpan);
+
             const childrenContainer = document.createElement('div');
-            header.querySelector('.tree-key').onclick = () => {
+            keySpan.onclick = () => {
                 const isHidden = childrenContainer.style.display === 'none';
                 childrenContainer.style.display = isHidden ? 'block' : 'none';
-                header.querySelector('.tree-key').innerText = (isHidden ? '▼ ' : '▶ ') + (path.split('/').pop() || 'root');
+                keySpan.innerText = (isHidden ? '▼ ' : '▶ ') + labelText;
             };
 
             wrap.appendChild(header);
@@ -601,12 +646,18 @@ const Admin = {
             wrap.appendChild(childrenContainer);
         } else {
             const type = typeof val;
-            let displayVal = JSON.stringify(val);
-            wrap.innerHTML = `
-                <span class="tree-key">${path.split('/').pop()}</span>: 
-                <span class="tree-val ${type}">${displayVal}</span>
-                <span class="tree-act" onclick="Admin.editDBNode('${path}', ${JSON.stringify(val)})">Edit</span>
-            `;
+            const displayVal = JSON.stringify(val);
+            const keySpan = document.createElement('span');
+            keySpan.className = 'tree-key';
+            keySpan.textContent = labelText;
+            const valSpan = document.createElement('span');
+            valSpan.className = `tree-val ${type}`;
+            valSpan.textContent = displayVal;
+            const actSpan = document.createElement('span');
+            actSpan.className = 'tree-act';
+            actSpan.textContent = 'Edit';
+            actSpan.addEventListener('click', () => Admin.editDBNode(path, val));
+            wrap.append(keySpan, document.createTextNode(': '), valSpan, document.createTextNode(' '), actSpan);
         }
         return wrap;
     },
@@ -687,7 +738,10 @@ const Admin = {
         list.innerHTML = this.announcementsCache.map(a => {
             const timeStr = a.createdAt ? new Date(a.createdAt).toLocaleString() : 'Unknown date';
             const parsedContent = this.parseMarkdown(a.content || '');
-            const pfpHtml = a.authorAvatar ? `<img src="${a.authorAvatar}" style="width:100%; height:100%; object-fit:cover;">` : (a.authorDisplayName || a.authorUsername || 'A').charAt(0).toUpperCase();
+            const avUrl = this.safeUrl(a.authorAvatar || '');
+            const fallbackChar = this.escapeHTML((a.authorDisplayName || a.authorUsername || 'A').charAt(0).toUpperCase());
+            const pfpHtml = avUrl ? `<img src="${this.escapeHTML(avUrl)}" style="width:100%; height:100%; object-fit:cover;">` : fallbackChar;
+            const roleRaw = ['owner', 'admin', 'mod'].includes(a.authorRole) ? a.authorRole : 'admin';
 
             return `
             <div style="background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; display:flex; flex-direction:column; gap:12px; position:relative;">
@@ -699,12 +753,12 @@ const Admin = {
                                 ${pfpHtml}
                             </div>
                             <strong style="color:var(--fg);">${this.escapeHTML(a.authorDisplayName || a.authorUsername || 'Staff')}</strong>
-                            <span class="badge ${a.authorRole || 'admin'}">${(a.authorRole || 'staff').toUpperCase()}</span>
+                            <span class="badge ${roleRaw}">${roleRaw.toUpperCase()}</span>
                             <span>•</span>
-                            <span>${timeStr}</span>
+                            <span>${this.escapeHTML(timeStr)}</span>
                         </div>
                     </div>
-                    ${isStaffAuth ? `<button class="btn warn sm" onclick="Admin.deleteAnnouncement('${a.id}')">Delete</button>` : ''}
+                    ${isStaffAuth ? `<button class="btn warn sm" data-id="${this.escapeHTML(a.id)}" onclick="Admin.deleteAnnouncement(this.dataset.id)">Delete</button>` : ''}
                 </div>
                 <div style="background:var(--panel-alt); border-radius:10px; padding:14px; color:var(--fg); font-size:13px; line-height:1.6; border-left:3px solid var(--red);">
                     ${parsedContent}

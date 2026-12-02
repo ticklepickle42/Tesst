@@ -25,7 +25,7 @@
     ]);
     const isSplitHost = SPLIT_HOSTNAMES.has(window.location.hostname);
     const API_ORIGIN = isSplitHost ? 'https://dev-api.bsms-web.com' : window.location.origin;
-    const MEDIA_ORIGIN = 'https://media.bsms-web.com';
+    const MEDIA_ORIGIN = isSplitHost ? 'https://media.bsms-web.com' : window.location.origin;
     const API_PATH = /^\/(?:api(?:\/|$)|games\/saves(?:\/|$)|raw(?:\/|$))/;
     const originalFetch = window.fetch.bind(window);
 

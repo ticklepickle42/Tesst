@@ -96,20 +96,40 @@ const mediaTicketLimiter = rateLimit({
 });
 
 const allowedMediaOrigins = new Set([
+  'https://bsms-web.com',
+  'https://www.bsms-web.com',
   'https://bsms-web.vercel.app',
+  'https://dev1.bsms-web.com',
   'https://bsms-web-dev1.vercel.app',
+  'https://dev2.bsms-web.com',
   'https://bsms-web-dev2.vercel.app',
   'https://bsms-web-dev3.vercel.app',
   'https://bsms-web-dev4.vercel.app',
   'https://bsms-web-beta.vercel.app',
   'https://bsms-web-development.vercel.app',
+  'https://dev7.bsms-web.com',
+  'https://bsms-web-dev7.vercel.app',
   'https://bsmsweb.vercel.app',
   'http://localhost:3000'
 ]);
 
+function isAllowedMediaOrigin(origin, req) {
+  if (allowedMediaOrigins.has(origin)) return true;
+  const host = req.get('host');
+  if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return true;
+    if (parsed.protocol === 'https:' && (parsed.hostname.endsWith('.run.app') || parsed.hostname.endsWith('.aistudio.google.com'))) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 function mediaUploadCors(req, res, next) {
   const origin = req.get('origin') || '';
-  if (origin && !allowedMediaOrigins.has(origin)) return sendError(res, 403, 'Origin is not allowed.');
+  if (origin && !isAllowedMediaOrigin(origin, req)) return sendError(res, 403, 'Origin is not allowed.');
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
@@ -250,15 +270,12 @@ function rebuildSessionIndex() {
     for (const sessionId of Object.keys(account?.sessions || {})) {
       if (sessionId) sessionIndex.set(sessionId, uid);
     }
-    if (typeof account?.creator_session_id === 'string' && account.creator_session_id) {
-      sessionIndex.set(account.creator_session_id, uid);
-    }
   }
 }
 
 function mediaTicketCors(req, res, next) {
   const origin = req.get('origin') || '';
-  if (origin && !allowedMediaOrigins.has(origin)) return sendError(res, 403, 'Origin is not allowed.');
+  if (origin && !isAllowedMediaOrigin(origin, req)) return sendError(res, 403, 'Origin is not allowed.');
   if (origin) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
@@ -280,10 +297,8 @@ app.post('/v1/media-upload-ticket', mediaTicketCors, mediaTicketLimiter, (req, r
     candidate &&
     candidate.account_status !== 'banned' &&
     candidate.account_status !== 'deleted' &&
-    (
-      (candidate.sessions && Object.prototype.hasOwnProperty.call(candidate.sessions, sessionId)) ||
-      candidate.creator_session_id === sessionId
-    )
+    candidate.sessions &&
+    Object.prototype.hasOwnProperty.call(candidate.sessions, sessionId)
   );
 
   if (!validSession(account)) {
@@ -488,7 +503,7 @@ async function commitMutation(record) {
   // Write-ahead log: persist the operation before publishing it in memory.
   await appendJournal(completeRecord);
   database = nextDatabase;
-  if (completeRecord.path === '/accounts' || /^\/accounts\/[^/]+$/.test(completeRecord.path) || /^\/accounts\/[^/]+\/sessions(?:\/[^/]+)?$/.test(completeRecord.path) || /^\/accounts\/[^/]+\/creator_session_id$/.test(completeRecord.path)) rebuildSessionIndex();
+  if (completeRecord.path === '/accounts' || /^\/accounts\/[^/]+$/.test(completeRecord.path) || /^\/accounts\/[^/]+\/sessions(?:\/[^/]+)?$/.test(completeRecord.path)) rebuildSessionIndex();
   refreshMessageKeyIndex(completeRecord, database);
   sequence = nextSequence;
   mutationsSinceCompact += 1;
@@ -774,10 +789,8 @@ app.get('/v1/auth/session', requireApiKey, (req, res) => {
     candidate &&
     candidate.account_status !== 'banned' &&
     candidate.account_status !== 'deleted' &&
-    (
-      (candidate.sessions && Object.prototype.hasOwnProperty.call(candidate.sessions, sessionId)) ||
-      candidate.creator_session_id === sessionId
-    )
+    candidate.sessions &&
+    Object.prototype.hasOwnProperty.call(candidate.sessions, sessionId)
   );
 
   if (!isValidForAccount(account)) {
