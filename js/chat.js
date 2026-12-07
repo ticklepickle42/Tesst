@@ -256,9 +256,21 @@ const AudioFX = {
 document.addEventListener('click', AudioFX.init, { once: true });
 
 const ApiClient = {
+    getSessionId: () => {
+        try {
+            const authRaw = JSON.parse(localStorage.getItem('bsms_auth_session') || localStorage.getItem('bsms_session') || 'null');
+            if (authRaw && authRaw.loggedIn && authRaw.sessionId) {
+                if (localStorage.getItem('session_id') !== authRaw.sessionId) {
+                    localStorage.setItem('session_id', authRaw.sessionId);
+                }
+                return String(authRaw.sessionId).trim();
+            }
+        } catch {}
+        return (localStorage.getItem('session_id') || "").trim();
+    },
     call: async (action, params = {}) => {
         try {
-            const sid = (localStorage.getItem('session_id') || "").trim();
+            const sid = ApiClient.getSessionId();
             if (!sid && action !== 'status') {
                 PollingManager.stop();
                 AuthManager.reject();
@@ -272,16 +284,15 @@ const ApiClient = {
             const data = await res.json().catch(() => ({}));
             
             if (res.status === 403 && data.account_status === "banned") {
-                // If banned, smoothly redirect to accounts.html which handles global bans visually
                 window.location.href = '/accounts.html';
                 return null;
             }
             if (res.status === 401 || (data && data.error === 'Unauthorized session.')) {
-                // Session expired or unauthenticated: stop background polling and prompt login cleanly
                 PollingManager.stop();
                 localStorage.removeItem('session_id');
                 localStorage.removeItem('bsms_auth_session');
                 localStorage.removeItem('bsms_session');
+                window.dispatchEvent(new Event('bsms:auth-changed'));
                 AuthManager.reject();
                 return null;
             }
@@ -2074,7 +2085,7 @@ const AuthManager = {
             }
         } catch(e) {}
 
-        const sessionStr = localStorage.getItem('bsms_auth_session');
+        const sessionStr = localStorage.getItem('bsms_auth_session') || localStorage.getItem('bsms_session');
         if (!sessionStr) { AuthManager.reject(); return; }
 
         let sess = null;
@@ -2082,6 +2093,7 @@ const AuthManager = {
             sess = JSON.parse(sessionStr);
         } catch (e) {
             localStorage.removeItem('bsms_auth_session');
+            localStorage.removeItem('bsms_session');
             AuthManager.reject();
             return;
         }
@@ -2089,9 +2101,9 @@ const AuthManager = {
         try {
             if (!sess || typeof sess !== 'object' || !sess.loggedIn || (!sess.username && !sess.uid)) { AuthManager.reject(); return; }
 
-            const sid = (localStorage.getItem('session_id') || sess.sessionId || "").trim();
+            const sid = (sess.sessionId || localStorage.getItem('session_id') || "").trim();
             if (!sid) { AuthManager.reject(); return; }
-            if (!localStorage.getItem('session_id')) localStorage.setItem('session_id', sid);
+            if (localStorage.getItem('session_id') !== sid) localStorage.setItem('session_id', sid);
 
             State.user = { 
                 uid: sess.uid || sess.username, 
@@ -2235,7 +2247,9 @@ const AuthManager = {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     username: username,
-                    password: password
+                    password: password,
+                    termsAccepted: true,
+                    privacyAcknowledged: true
                 })
             });
             const regData = await regRes.json();
@@ -2264,6 +2278,8 @@ const AuthManager = {
                 uid: uid,
                 username: username,
                 displayName: username,
+                pfp: '',
+                avatar: '',
                 nameColor: '#ef4444',
                 chatColor: '#ef4444'
             };
@@ -2271,6 +2287,7 @@ const AuthManager = {
             localStorage.setItem('session_id', sid);
             localStorage.setItem('bsms_auth_session', JSON.stringify(sessionObj));
             localStorage.setItem('bsms_session', JSON.stringify(sessionObj));
+            window.dispatchEvent(new Event('bsms:auth-changed'));
 
             document.getElementById('loginModal').classList.remove('show');
             await AuthManager.init();
@@ -2288,7 +2305,7 @@ const MediaManager = {
     },
     upload: async function(file, cid, channelType, mimeOverride = '') {
         const mimeType = String(mimeOverride || file.type || 'application/octet-stream').toLowerCase();
-        const sessionId = (localStorage.getItem('session_id') || '').trim();
+        const sessionId = ApiClient.getSessionId();
         const mediaOrigin = window.BSMS_MEDIA_ORIGIN || window.location.origin;
         const ticketResponse = await fetch(`${mediaOrigin}/v1/media-upload-ticket`, {
             method: 'POST',
@@ -2312,7 +2329,8 @@ const MediaManager = {
             throw new Error(ticket.error || 'Could not authorize this upload.');
         }
 
-        const response = await fetch(ticket.uploadUrl, {
+        const uploadTarget = new URL(ticket.uploadUrl, mediaOrigin).href;
+        const response = await fetch(uploadTarget, {
             method: 'PUT',
             mode: 'cors',
             cache: 'no-store',

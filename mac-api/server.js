@@ -110,20 +110,44 @@ const allowedMediaOrigins = new Set([
   'https://dev7.bsms-web.com',
   'https://bsms-web-dev7.vercel.app',
   'https://bsmsweb.vercel.app',
-  'http://localhost:3000'
+  'http://localhost:3000',
+  ...String(process.env.APP_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)
 ]);
 
 function isAllowedMediaOrigin(origin, req) {
-  if (allowedMediaOrigins.has(origin)) return true;
-  const host = req.get('host');
-  if (host && (origin === `https://${host}` || origin === `http://${host}`)) return true;
+  if (typeof origin !== 'string' || !origin || origin === 'null') return false;
+  let parsed;
   try {
-    const parsed = new URL(origin);
-    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') return true;
-    if (parsed.protocol === 'https:' && (parsed.hostname.endsWith('.run.app') || parsed.hostname.endsWith('.aistudio.google.com'))) {
+    parsed = new URL(origin.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (allowedMediaOrigins.has(origin.trim()) || allowedMediaOrigins.has(parsed.origin)) return true;
+  const host = String(req.get('host') || '').split(',')[0].trim().toLowerCase();
+  const forwardedHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+  const originHost = parsed.host.toLowerCase();
+  const originHostname = parsed.hostname.toLowerCase();
+  for (const candidate of [host, forwardedHost]) {
+    if (!candidate) continue;
+    if (originHost === candidate) return true;
+    try {
+      const candidateHostname = new URL(`http://${candidate}`).hostname.toLowerCase();
+      if (candidateHostname && originHostname === candidateHostname && parsed.protocol === 'https:') return true;
+    } catch {}
+  }
+  if (originHostname === 'localhost' || originHostname === '127.0.0.1') return true;
+  if (parsed.protocol === 'https:') {
+    if (originHostname === 'bsms-web.com' || originHostname.endsWith('.bsms-web.com')) return true;
+    if (/^bsms-?web(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(originHostname)) return true;
+    if (
+      originHostname.endsWith('.run.app') ||
+      originHostname.endsWith('.aistudio.google.com') ||
+      originHostname.endsWith('.scf.usercontent.goog')
+    ) {
       return true;
     }
-  } catch {}
+  }
   return false;
 }
 

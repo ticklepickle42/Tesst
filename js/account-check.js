@@ -8,7 +8,10 @@
     const SESSION_KEY = 'bsms_auth_session';
 
     async function verifyAccountSync() {
-        const sessionStr = localStorage.getItem(SESSION_KEY);
+        let sessionStr = null;
+        try {
+            sessionStr = localStorage.getItem(SESSION_KEY);
+        } catch(e) { return; }
         if (!sessionStr) return;
 
         let session;
@@ -17,7 +20,10 @@
             if (!session.loggedIn) return;
         } catch(e) { return; }
 
-        const sessionId = localStorage.getItem('session_id') || "";
+        let sessionId = "";
+        try {
+            sessionId = localStorage.getItem('session_id') || "";
+        } catch(e) {}
 
         try {
             // Re-using the standard auth endpoint logic to get the latest profile
@@ -87,7 +93,9 @@
 
                 // Write to local cache if changed
                 if (updated) {
-                    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+                    try {
+                        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+                    } catch(e) {}
                     console.log("[BSMS Web :: Sync] Local session cache updated to match database truth.");
                 }
             }

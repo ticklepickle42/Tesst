@@ -46,8 +46,9 @@ function validateAvatarInput(avatar) {
     return { ok: false, error: 'Invalid avatar format.' };
 }
 
-function sanitizeProfileForClient(account) {
+function sanitizeProfileForClient(account, uid = null) {
     const { password: _, sessions: _sessions, creator_session_id: _csid, creator_device_id: _cdid, ...safeProfile } = account || {};
+    if (uid && !safeProfile.uid) safeProfile.uid = uid;
     const resolvedAv = mediaUrl(safeProfile.avatar);
     safeProfile.avatar = typeof resolvedAv === 'string' ? resolvedAv : '';
     return safeProfile;
@@ -272,7 +273,7 @@ export default async function handler(req, res) {
                     joinedAt: currentTimestamp
                 });
 
-                return res.status(200).json({ success: true, sessionId: newSessionId, uid, profile: sanitizeProfileForClient(newAccount) });
+                return res.status(200).json({ success: true, sessionId: newSessionId, uid, profile: sanitizeProfileForClient(newAccount, uid) });
             }
 
             case 'login': {
@@ -323,7 +324,7 @@ export default async function handler(req, res) {
                 });
                 await db.ref(`/session_index/${newSessionId}`).set({ uid: targetUid, createdAt: admin.database.ServerValue.TIMESTAMP });
 
-                return res.status(200).json({ success: true, sessionId: newSessionId, uid: targetUid, profile: sanitizeProfileForClient(targetAcc) });
+                return res.status(200).json({ success: true, sessionId: newSessionId, uid: targetUid, profile: sanitizeProfileForClient(targetAcc, targetUid) });
             }
 
             case 'logout': {
@@ -361,7 +362,7 @@ export default async function handler(req, res) {
                 const banCheck = await evaluateAndClearBans(user.uid, clientDeviceId, user.account);
                 if (banCheck.isBanned) return res.status(403).json({ error: 'Banned.', account_status: 'banned', banType: banCheck.banType, reason: banCheck.banReason, ban_expires: banCheck.banExpires });
 
-                const safeProfile = sanitizeProfileForClient(user.account);
+                const safeProfile = sanitizeProfileForClient(user.account, user.uid);
                 safeProfile.sessions = user.account.sessions || {};
                 return res.status(200).json({ profile: safeProfile });
             }
@@ -420,6 +421,7 @@ export default async function handler(req, res) {
                     updates['phone'] = phone.trim();
                 }
                 if (showInUsersList !== undefined) updates['showInUsersList'] = Boolean(showInUsersList);
+                let removedAvatar = false;
                 if (avatar !== undefined) {
                     const avatarCheck = validateAvatarInput(avatar);
                     if (!avatarCheck.ok) {
@@ -427,6 +429,7 @@ export default async function handler(req, res) {
                     }
                     if (avatarCheck.remove) {
                         await db.ref(`/accounts/${user.uid}/avatar`).remove();
+                        removedAvatar = true;
                     } else {
                         updates['avatar'] = avatarCheck.value;
                     }
@@ -452,8 +455,15 @@ export default async function handler(req, res) {
                 if (Object.keys(updates).length > 0) {
                     await db.ref(`/accounts/${user.uid}`).update(updates);
                 }
+                const mergedAccount = { ...user.account, ...updates };
+                if (removedAvatar) mergedAccount.avatar = '';
                 const finalNameColor = updates['nameColor'] !== undefined ? updates['nameColor'] : (user.account.nameColor || user.account.chatColor || "");
-                return res.status(200).json({ success: true, nameColor: finalNameColor, chatColor: finalNameColor });
+                return res.status(200).json({
+                    success: true,
+                    nameColor: finalNameColor,
+                    chatColor: finalNameColor,
+                    profile: sanitizeProfileForClient(mergedAccount, user.uid)
+                });
             }
 
             case 'removeAvatar': {
@@ -482,7 +492,7 @@ export default async function handler(req, res) {
                 }
 
                 const cleanNew = newUsername.trim();
-                if (!/^[a-zA-Z0-9_-]{3,20}$/.test(cleanNew)) return res.status(400).json({ error: 'Invalid username format.' });
+                if (!/^[a-zA-Z0-9_.-]{3,20}$/.test(cleanNew) || cleanNew.includes('..') || cleanNew.startsWith('.') || cleanNew.endsWith('.')) return res.status(400).json({ error: 'Invalid username format.' });
                 const newUsernameModerationResponse = await rejectFlaggedContent(res, cleanNew, 'Username');
                 if (newUsernameModerationResponse) return newUsernameModerationResponse;
 
@@ -657,7 +667,7 @@ export default async function handler(req, res) {
                 const banCheck = await evaluateAndClearBans(user.uid, clientDeviceId, user.account);
                 if (banCheck.isBanned) return res.status(403).json({ error: 'Banned.', account_status: 'banned', banType: banCheck.banType, reason: banCheck.banReason, ban_expires: banCheck.banExpires });
 
-                const ALLOWED_BADGES = new Set(['netanyahu', 'david_martinez', 'super_gothamchess', 'pirate_token', 'tom_pearl', 'diavolo']);
+                const ALLOWED_BADGES = new Set(['netanyahu', 'david_martinez', 'super_gothamchess', 'pirate_token', 'tom_pearl', 'diavolo', 'michael_reznichenko']);
                 const incoming = [];
                 if (typeof payload.badge === 'string') incoming.push(payload.badge.trim());
                 if (Array.isArray(payload.badges)) {
@@ -691,7 +701,7 @@ export default async function handler(req, res) {
                 const banCheck = await evaluateAndClearBans(user.uid, clientDeviceId, user.account);
                 if (banCheck.isBanned) return res.status(403).json({ error: 'Banned.', account_status: 'banned', banType: banCheck.banType, reason: banCheck.banReason, ban_expires: banCheck.banExpires });
 
-                const ALLOWED_BADGES = new Set(['netanyahu', 'david_martinez', 'super_gothamchess', 'pirate_token', 'tom_pearl', 'diavolo']);
+                const ALLOWED_BADGES = new Set(['netanyahu', 'david_martinez', 'super_gothamchess', 'pirate_token', 'tom_pearl', 'diavolo', 'michael_reznichenko']);
                 const updates = {};
                 const curAcc = user.account || {};
 

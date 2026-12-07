@@ -31,8 +31,12 @@
 
   function readSession() {
     try {
-      const session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
-      if (!session || !session.loggedIn || !localStorage.getItem(SESSION_ID_KEY)) return null;
+      const session = JSON.parse(localStorage.getItem(SESSION_KEY) || localStorage.getItem('bsms_session') || 'null');
+      const sid = (session?.sessionId || localStorage.getItem(SESSION_ID_KEY) || '').trim();
+      if (!session || !session.loggedIn || !sid) return null;
+      if (session.sessionId && localStorage.getItem(SESSION_ID_KEY) !== session.sessionId) {
+        localStorage.setItem(SESSION_ID_KEY, session.sessionId);
+      }
       return session;
     } catch (_) { return null; }
   }
@@ -109,14 +113,20 @@
     document.getElementById('contactDisplayName').textContent = session.displayName || session.username || 'BSMS Web user';
     document.getElementById('contactUsername').textContent = '@' + (session.username || 'unknown');
     const avatar = document.getElementById('contactAvatar');
+    const fallbackLetter = (session.displayName || session.username || 'B').charAt(0).toUpperCase();
     const pfpUrl = safeMediaUrl(session.pfp || session.avatar);
     if (pfpUrl) {
       const img = document.createElement('img');
       img.alt = '';
+      img.referrerPolicy = 'no-referrer';
       img.src = pfpUrl;
+      img.onerror = function() {
+        this.onerror = null;
+        avatar.textContent = fallbackLetter;
+      };
       avatar.replaceChildren(img);
     } else {
-      avatar.textContent = (session.displayName || session.username || 'B').charAt(0).toUpperCase();
+      avatar.textContent = fallbackLetter;
     }
   }
 

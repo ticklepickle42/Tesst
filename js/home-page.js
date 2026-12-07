@@ -10,26 +10,41 @@ window.addEventListener('offline', () => offlineBanner?.classList.add('show'));
 window.addEventListener('online', () => offlineBanner?.classList.remove('show'));
 if (!navigator.onLine) offlineBanner?.classList.add('show');
 
-// Session Creation / Auth sync exactly preserving functionality
-if (!localStorage.getItem('session_id')) {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let sid = '';
-    for (let i = 0; i < 10; i++) sid += chars.charAt(Math.floor(Math.random() * chars.length));
-    localStorage.setItem('session_id', sid);
-}
-
+// Session Creation / Auth sync preserving active auth sessionId
 const SESSION_KEY = 'bsms_auth_session';
 let authSession = null;
 let isGuest = true;
 
+try {
+    const authRaw = JSON.parse(localStorage.getItem(SESSION_KEY) || localStorage.getItem('bsms_session') || 'null');
+    if (authRaw && authRaw.loggedIn && authRaw.sessionId) {
+        if (localStorage.getItem('session_id') !== authRaw.sessionId) {
+            localStorage.setItem('session_id', authRaw.sessionId);
+        }
+    }
+} catch (e) {}
+
+if (!localStorage.getItem('session_id')) {
+    const id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            const r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+        });
+    localStorage.setItem('session_id', id);
+}
+
 function syncAuthSession() {
-    const raw = localStorage.getItem(SESSION_KEY);
+    const raw = localStorage.getItem(SESSION_KEY) || localStorage.getItem('bsms_session');
     if (raw) {
         try {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
                 authSession = parsed;
                 isGuest = !authSession.loggedIn;
+                if (parsed.loggedIn && parsed.sessionId && localStorage.getItem('session_id') !== parsed.sessionId) {
+                    localStorage.setItem('session_id', parsed.sessionId);
+                }
             } else {
                 localStorage.removeItem(SESSION_KEY);
                 authSession = null;
@@ -48,8 +63,9 @@ function syncAuthSession() {
 }
 
 window.addEventListener('storage', (e) => {
-    if (e.key === SESSION_KEY) syncAuthSession();
+    if (e.key === SESSION_KEY || e.key === 'bsms_session' || e.key === 'session_id') syncAuthSession();
 });
+window.addEventListener('bsms:auth-changed', syncAuthSession);
 
 function safeHomeAvatarUrl(raw) {
     if (typeof raw !== 'string') return '';
@@ -74,35 +90,49 @@ function renderUserIcon() {
         `;
     } else {
         btn.replaceChildren();
-        const pfpUrl = safeHomeAvatarUrl(authSession.pfp || '');
+        const fallbackLetter = (authSession.displayName || authSession.username || "?").charAt(0).toUpperCase();
+        const pfpUrl = safeHomeAvatarUrl(authSession.pfp || authSession.avatar || '');
         if (pfpUrl) {
             const img = document.createElement('img');
             img.src = pfpUrl;
             img.alt = 'Avatar';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = function() {
+                this.onerror = null;
+                this.remove();
+                btn.textContent = fallbackLetter;
+            };
             btn.appendChild(img);
         } else {
-            btn.textContent = (authSession.displayName || authSession.username || "?").charAt(0).toUpperCase();
+            btn.textContent = fallbackLetter;
         }
     }
 }
 
 function handleUserIconClick() {
     if (isGuest) {
-        window.location.href = '/accounts#signup';
+        window.location.href = '/accounts#login';
     } else {
         document.getElementById('accPopupName').textContent = authSession.displayName || authSession.username;
         document.getElementById('accPopupUser').textContent = authSession.username;
         const ava = document.getElementById('accPopupAvatar');
         ava.replaceChildren();
-        const pfpUrl = safeHomeAvatarUrl(authSession.pfp || '');
+        const fallbackLetter = (authSession.displayName || authSession.username || '?').charAt(0).toUpperCase();
+        const pfpUrl = safeHomeAvatarUrl(authSession.pfp || authSession.avatar || '');
         if (pfpUrl) {
             const img = document.createElement('img');
             img.src = pfpUrl;
             img.alt = 'Avatar';
+            img.referrerPolicy = 'no-referrer';
             img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+            img.onerror = function() {
+                this.onerror = null;
+                this.remove();
+                ava.textContent = fallbackLetter;
+            };
             ava.appendChild(img);
         } else {
-            ava.textContent = (authSession.displayName || authSession.username || '?').charAt(0).toUpperCase();
+            ava.textContent = fallbackLetter;
         }
         openPopup('accountPopup');
     }
